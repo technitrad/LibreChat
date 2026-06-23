@@ -68,8 +68,8 @@ mcpServers:
 # =============================================================================
 endpoints:
   agents:
-    recursionLimit: 150       # Default max steps per agent turn (MQM reports need ~80-100 polls)
-    maxRecursionLimit: 200    # Hard ceiling for per-agent overrides
+    recursionLimit: 300       # Default max steps per agent turn. Raised 150->300 (2026-06-23): a single MQM report's get_job_status polling cascade + any exploration was hitting 150 and aborting the whole turn with GRAPH_RECURSION_LIMIT (the job still finished server-side, but the agent never surfaced the report). Paired with the agent-prompt fix routing MQM to start_job directly. Durable fix = long-poll get_job_status (deferred, touches shared MCP).
+    maxRecursionLimit: 400    # Hard ceiling for per-agent overrides
 
 # =============================================================================
 # Model Specs — context-cost guardrail (2026-06-05, revised 2026-06-08)
