@@ -1,0 +1,149 @@
+# LibreChat Configuration
+# https://www.librechat.ai/docs/configuration/librechat_yaml
+
+version: 1.3.19
+cache: true
+
+# =============================================================================
+# MCP Server Configuration
+# =============================================================================
+# NEOLO MCP - Translation Management System integration for memoQ and Phrase
+
+mcpSettings:
+  allowedDomains:
+    # New embedded endpoint (NEOLO MCP consolidation Phase 1.0, May 2026)
+    - 'https://api.neolo.ai'
+    # Old standalone endpoint kept whitelisted for rollback during 7-day soak
+    - 'http://mcp.railway.internal:8080'
+
+mcpServers:
+  neolo-mcp:
+    type: sse
+    # Cutover from internal librechat-project MCP service (mcp.railway.internal:8080)
+    # to embedded /mcp on neolo-project Backend (api.neolo.ai/mcp). The old
+    # service stays running for 7 days as rollback target. Revert by changing
+    # this single URL line back to http://mcp.railway.internal:8080/sse.
+    url: https://api.neolo.ai/mcp/sse
+    timeout: 1800000      # 30 minutes for long-running operations (MQM reports, large projects)
+    initTimeout: 30000    # 30 seconds for initialization
+    headers:
+      Authorization: "Bearer ${NEOLO_TMS_MCP_API_KEY}"
+
+# =============================================================================
+# Available NEOLO TMS MCP Tools
+# =============================================================================
+# Once connected, these tools are available in chat:
+#
+# Project Tools:
+#   - list_projects: List all projects from TMS
+#   - get_project: Get project details by GUID
+#   - get_project_statistics: Get project statistics
+#
+# Document Tools:
+#   - list_documents: List documents in a project
+#   - get_document: Get document details
+#   - export_document: Export document content
+#   - get_segment_pairs: Get source/target segment pairs
+#   - reimport_document: Reimport translated document
+#
+# Document Caching Tools:
+#   - load_document: Load document segments into session cache
+#   - get_segment_with_context: View segment with surrounding context
+#   - search_segments: Search text within document
+#   - get_document_summary: Get document statistics
+#   - unload_document: Remove document from cache
+#
+# Terminology Tools:
+#   - list_termbases: List available termbases
+#   - search_termbase: Search terms in termbase
+#
+# Translation Memory Tools:
+#   - list_translation_memories: List available TMs
+#   - search_translation_memory: Search TM for concordance
+#
+# Supported TMS Providers: memoQ, Phrase
+
+# =============================================================================
+# Agent Configuration
+# =============================================================================
+endpoints:
+  agents:
+    recursionLimit: 300       # Default max steps per agent turn. Raised 150->300 (2026-06-23): a single MQM report's get_job_status polling cascade + any exploration was hitting 150 and aborting the whole turn with GRAPH_RECURSION_LIMIT (the job still finished server-side, but the agent never surfaced the report). Paired with the agent-prompt fix routing MQM to start_job directly. Durable fix = long-poll get_job_status (deferred, touches shared MCP).
+    maxRecursionLimit: 400    # Hard ceiling for per-agent overrides
+
+# =============================================================================
+# Model Specs: context-cost guardrail (2026-06-05, revised 2026-06-08)
+# =============================================================================
+# Background: chat users on the raw anthropic endpoint accumulated 339k+ tokens
+# of context per turn (history re-sent every turn → O(n^2)) + the ~38k MCP tool
+# schema floor, producing $45-71/day spikes. Fix: enforce a curated list of
+# context-capped specs so there is NO uncapped path. NEOLO Assistant (Sonnet 4.6,
+# 64k cap in the agent's model_parameters, all 91 neolo-mcp tools, agent id
+# agent_N2AY02yFV92f15ZNCM1p6G) is the default. ChatGPT + Gemini are ALSO agents
+# (agent_pf3h5Hg6KPxpJSbajgeHJ0 / agent_FLiwwIMe7Y1zXVmce9Ruu6) carrying the same
+# 91 neolo-mcp tools + a 64k cap, so all three are tool-capable, just on different
+# models. enforce:true + no addedEndpoints => users can ONLY pick from these
+# capped agent specs (the server rejects any other), so every request is on a
+# capped path. The $30/user/day balance cap (below) counts spend across all three
+# uniformly as the backstop.
+modelSpecs:
+  enforce: true
+  prioritize: true
+  list:
+    - name: "neolo-assistant"
+      label: "NEOLO Assistant"
+      default: true
+      description: "memoQ/Phrase projects, termbases, TMs, QA, MQM, terminology. Context-capped (64k) for cost control."
+      preset:
+        endpoint: "agents"
+        agent_id: "agent_N2AY02yFV92f15ZNCM1p6G"
+    - name: "chatgpt-capped"
+      label: "ChatGPT (GPT-5.2)"
+      description: "GPT-5.2 with all 91 NEOLO MCP tools. Context-capped (64k) for cost control."
+      preset:
+        endpoint: "agents"
+        agent_id: "agent_pf3h5Hg6KPxpJSbajgeHJ0"
+    - name: "gemini-capped"
+      label: "Gemini 3.5 Flash"
+      description: "Gemini 3.5 Flash with all 91 NEOLO MCP tools. Context-capped (64k) for cost control."
+      preset:
+        endpoint: "agents"
+        agent_id: "agent_FLiwwIMe7Y1zXVmce9Ruu6"
+
+# modelSelect:false hides the raw endpoint groups (OpenAI/Google/Anthropic/
+# My Agents) from the picker: `filteredEndpoints` returns [] when modelSelect
+# is off (useEndpoints.ts). The 3 modelSpecs STILL render and stay selectable,
+# because ModelSelector shows the spec list whenever modelSpecs.list is present
+# regardless of modelSelect (ModelSelector.tsx:118). Net: the picker shows ONLY
+# the 3 capped specs (NEOLO Assistant / ChatGPT / Gemini), no raw endpoints.
+# parameters/presets stay OFF: those are the real cap-override bypass vectors.
+interface:
+  modelSelect: false
+  parameters: false
+  presets: false
+
+# =============================================================================
+# Per-user spend cap (cost backstop)
+# =============================================================================
+# Replaces the deprecated CHECK_BALANCE env. 1,000,000 credits = $1.
+# Auto-refill is lazy + additive: refillAmount is added only when a request
+# would drive the balance to <=0 AND the interval has elapsed since lastRefill.
+# Net effect = a hard $30/user/day ceiling that self-heals daily (no rollover).
+balance:
+  enabled: true
+  startBalance: 30000000      # $30 one-time starting buffer
+  autoRefillEnabled: true
+  refillAmount: 30000000      # +$30 ...
+  refillIntervalValue: 1
+  refillIntervalUnit: days    # ... once per day, only when balance hits 0
+
+# =============================================================================
+# Rollback safety for the v0.8.9 upgrade (2026-12)
+# =============================================================================
+# v0.8.9 writes stored user credentials (tool keys, MCP custom user vars) in a
+# new `v3` format that the pre-upgrade build cannot read. `legacy` keeps every
+# write readable by the old build, so a rollback to the previous deployment
+# stays lossless. Both formats are always readable by v0.8.9. Switch to `v3`
+# (or delete this block) once the upgrade has soaked and rollback is off the table.
+credentials:
+  writeFormat: legacy
