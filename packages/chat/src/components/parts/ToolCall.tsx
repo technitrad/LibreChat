@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { Button } from '@librechat/client';
 import {
   Constants,
@@ -16,6 +17,7 @@ import {
   GeneratedToolLabelContext,
   toolPanelSpacingClassName,
 } from '../../react/parts/disclosure';
+import { mcpProgressByToolCallId, formatMcpProgress } from '../../react/stream/mcpProgress';
 import { isError, firstErrorLine, hasRenderableOutput } from '../../core/parts/output';
 import useLazyCollapseBody from '../../react/parts/useLazyCollapseBody';
 import { resolveToolCallPhase } from '../../core/parts/toolCallPhase';
@@ -370,6 +372,8 @@ export default function ToolCall({
    *  the `tool_intents` capability); persists as the settled label.
    *  Completion is a UI state, not a tense change. */
   const preparationText = useToolPreparation();
+  /** Live MCP `notifications/progress` for this call, relayed as `on_mcp_progress`. */
+  const mcpProgress = useAtomValue(mcpProgressByToolCallId(toolCallId ?? ''));
   const preparing = useMemo(
     () =>
       isToolCallPreparing({
@@ -396,6 +400,9 @@ export default function ToolCall({
       (displayFunctionName
         ? localize('com_ui_tool_preparing', { 0: displayFunctionName })
         : localize('com_assistants_preparing_action'));
+  }
+  if (phase === 'running' && mcpProgress != null && toolCallId) {
+    inProgressText = formatMcpProgress(mcpProgress, inProgressText);
   }
 
   const getFinishedText = () => {

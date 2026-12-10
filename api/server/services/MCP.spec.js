@@ -2905,6 +2905,93 @@ describe('User parameter passing tests', () => {
       );
     });
 
+    describe('MCP progress relay', () => {
+      const setupProgressTool = async ({ streamId = null } = {}) => {
+        const mockUser = { id: 'progress-user', email: 'progress@example.com', role: 'USER' };
+        const mockRes = { write: jest.fn(), flush: jest.fn() };
+        const { getRoleByName } = require('~/models');
+        getRoleByName.mockResolvedValue({
+          permissions: { [PermissionTypes.MCP_SERVERS]: { [Permissions.USE]: true } },
+        });
+        const now = jest.spyOn(Date, 'now');
+        const mockCallTool = jest.fn().mockImplementation(async ({ options }) => {
+          const ticks = [
+            [1000, { progress: 10, total: 100, message: 'Loading' }],
+            [1050, { progress: 20, total: 100, message: 'Throttled away' }],
+            [1300, { progress: 60, total: 100, message: 'Checking' }],
+            [1310, { progress: 100, total: 100, message: 'Done' }],
+          ];
+          for (const [at, update] of ticks) {
+            now.mockReturnValue(at);
+            options.onprogress(update);
+          }
+          return ['ok', null];
+        });
+        mockGetMCPManager.mockReturnValue({ callTool: mockCallTool });
+        const mcpTool = await createMCPTool({
+          res: mockRes,
+          user: mockUser,
+          streamId,
+          jobCreatedAt: 42,
+          toolKey: `test-tool${D}test-server`,
+          provider: 'openai',
+          userMCPAuthMap: {},
+          availableTools: {
+            [`test-tool${D}test-server`]: {
+              function: {
+                description: 'Cached tool',
+                parameters: { type: 'object', properties: {} },
+              },
+            },
+          },
+        });
+        const output = await mcpTool.invoke(
+          {},
+          {
+            configurable: { user: mockUser },
+            metadata: { provider: 'openai', thread_id: 'thread-1', run_id: 'run-1' },
+            toolCall: { id: 'call-progress' },
+          },
+        );
+        now.mockRestore();
+        return { output, mockRes, mockCallTool };
+      };
+
+      const relayed = (progress, message) => ({
+        event: 'on_mcp_progress',
+        data: { tool_call_id: 'call-progress', progress, total: 100, message },
+      });
+
+      it('streams throttled progress to the resumable job, always sending completion', async () => {
+        GenerationJobManager.emitChunk.mockReset().mockResolvedValue(undefined);
+        const { output, mockCallTool } = await setupProgressTool({ streamId: 'stream-1' });
+
+        expect(output.content).toBe('ok');
+        expect(mockCallTool.mock.calls[0][0].options.onprogress).toEqual(expect.any(Function));
+        expect(GenerationJobManager.emitChunk.mock.calls).toEqual([
+          ['stream-1', relayed(10, 'Loading'), { expectedCreatedAt: 42 }],
+          ['stream-1', relayed(60, 'Checking'), { expectedCreatedAt: 42 }],
+          ['stream-1', relayed(100, 'Done'), { expectedCreatedAt: 42 }],
+        ]);
+      });
+
+      it('writes progress straight to the response without a resumable stream', async () => {
+        const { sendEvent } = require('@librechat/api');
+        sendEvent.mockClear();
+        GenerationJobManager.emitChunk.mockReset();
+        const { mockRes } = await setupProgressTool();
+
+        expect(GenerationJobManager.emitChunk).not.toHaveBeenCalled();
+        expect(
+          sendEvent.mock.calls.filter(([, event]) => event.event === 'on_mcp_progress'),
+        ).toEqual([
+          [mockRes, relayed(10, 'Loading')],
+          [mockRes, relayed(60, 'Checking')],
+          [mockRes, relayed(100, 'Done')],
+        ]);
+      });
+    });
+
     it('forwards the pre-built upstream-token closure to callTool without receiving req', async () => {
       const mockUser = {
         id: 'obo-user',

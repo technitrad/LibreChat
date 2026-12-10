@@ -6,6 +6,7 @@ import type {
   EventSubmission,
   PtcToolCallEvent,
   SubagentUpdateEvent,
+  McpProgressEvent,
   SandboxStartingEvent,
 } from 'librechat-data-provider';
 
@@ -24,6 +25,7 @@ export type StepEvent =
   | { event: StepEvents.ON_SUMMARIZE_COMPLETE; data: Agents.SummarizeCompleteEvent }
   | { event: StepEvents.ON_SUBAGENT_UPDATE; data: SubagentUpdateEvent }
   | { event: StepEvents.ON_SANDBOX_STARTING; data: SandboxStartingEvent }
+  | { event: StepEvents.ON_MCP_PROGRESS; data: McpProgressEvent }
   | { event: StepEvents.ON_PTC_TOOL_CALL; data: PtcToolCallEvent };
 
 /**
@@ -38,6 +40,7 @@ export type StepEffect =
   | { type: 'announce'; message: 'summarize_started' | 'summarize_completed' | 'summarize_failed' }
   | { type: 'sandbox-starting'; toolCallId: string }
   | { type: 'sandbox-settled'; toolCallId?: string }
+  | { type: 'mcp-progress'; toolCallId: string; progress: McpProgressEvent }
   | { type: 'skill-authored' }
   | { type: 'ptc'; event: PtcToolCallEvent; parentMessageId: string }
   | { type: 'subagent'; invocationKey: string; events: SubagentUpdateEvent[] }

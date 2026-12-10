@@ -3,6 +3,7 @@
  */
 import React from 'react';
 import { Tools, Constants } from 'librechat-data-provider';
+import { Provider as JotaiProvider, createStore } from 'jotai';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import type { ToolCallChrome } from '../../../react/host';
 import {
@@ -10,6 +11,7 @@ import {
   SoleToolContext,
   GeneratedToolLabelContext,
 } from '../../../react/parts/disclosure';
+import { mcpProgressByToolCallId } from '../../../react/stream/mcpProgress';
 import { createMessagePartsHost } from '../../../__fixtures__/partsHost';
 import { translate } from '../../../__fixtures__/toolCallLocale';
 import { MessagePartsHostProvider } from '../../../react/host';
@@ -116,6 +118,67 @@ describe('ToolCall', () => {
     jest.clearAllMocks();
     bindMCPOAuth.mockResolvedValue({ success: true });
     bindActionOAuth.mockResolvedValue({ success: true });
+  });
+
+  describe('MCP progress', () => {
+    const running = {
+      ...mockProps,
+      output: null,
+      initialProgress: 0.1,
+      isSubmitting: true,
+      toolCallId: 'call-mcp',
+      toolDispatchedAt: 4_000,
+    };
+
+    const liveChrome: ToolCallChrome = {
+      ...chrome,
+      renderProgress: ({ phase, inProgressText }) => (
+        <div data-testid="live-progress" data-phase={phase}>
+          {inProgressText}
+        </div>
+      ),
+    };
+
+    const renderWithProgress = (progress?: {
+      progress: number;
+      total?: number;
+      message?: string;
+    }) => {
+      const store = createStore();
+      if (progress) {
+        store.set(mcpProgressByToolCallId('call-mcp'), progress);
+      }
+      return render(
+        <JotaiProvider store={store}>
+          <MessagePartsHostProvider
+            host={createMessagePartsHost({ useToolCallChrome: () => liveChrome })}
+          >
+            <ToolCall {...running} />
+          </MessagePartsHostProvider>
+        </JotaiProvider>,
+      );
+    };
+
+    afterEach(() => mcpProgressByToolCallId.remove('call-mcp'));
+
+    it('shows the server message and percentage while the call runs', () => {
+      renderWithProgress({ progress: 60, total: 100, message: 'Running QA checks' });
+      const row = screen.getByTestId('live-progress');
+      expect(row).toHaveAttribute('data-phase', 'running');
+      expect(row).toHaveTextContent(/^Running QA checks \(60%\)$/);
+    });
+
+    it('falls back to the calling label when the server sends no message', () => {
+      renderWithProgress({ progress: 1, total: 4 });
+      expect(screen.getByTestId('live-progress')).toHaveTextContent(
+        /^Calling testFunction \(25%\)$/,
+      );
+    });
+
+    it('keeps the plain calling label without progress', () => {
+      renderWithProgress();
+      expect(screen.getByTestId('live-progress')).toHaveTextContent(/^Calling testFunction$/);
+    });
   });
 
   describe('tool preparation feedback', () => {

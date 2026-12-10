@@ -266,6 +266,17 @@ export function reduceStep(state: StreamState, event: StepEvent, ctx: StepContex
     return effects;
   }
 
+  if (event.event === StepEvents.ON_MCP_PROGRESS) {
+    if (event.data?.tool_call_id) {
+      effects.push({
+        type: 'mcp-progress',
+        toolCallId: event.data.tool_call_id,
+        progress: event.data,
+      });
+    }
+    return effects;
+  }
+
   if (event.event === StepEvents.ON_PTC_TOOL_CALL) {
     /** `runId` is the response message id (the run configurable's `run_id`), the same
      *  correlation the subagent path uses. */

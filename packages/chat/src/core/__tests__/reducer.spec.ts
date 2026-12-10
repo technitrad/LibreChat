@@ -115,6 +115,24 @@ describe('reduceStep', () => {
     expect(state.pendingDeltas.size).toBe(0);
   });
 
+  it('relays MCP progress for a tool call as an effect and drops frames without a call id', () => {
+    const state = createStreamState();
+    const { ctx, writes } = createContext();
+    const data = { tool_call_id: 'call-9', progress: 40, total: 100, message: 'Running QA' };
+
+    expect(reduceStep(state, { event: StepEvents.ON_MCP_PROGRESS, data }, ctx)).toEqual([
+      { type: 'mcp-progress', toolCallId: 'call-9', progress: data },
+    ]);
+    expect(
+      reduceStep(
+        state,
+        { event: StepEvents.ON_MCP_PROGRESS, data: { tool_call_id: '', progress: 1 } },
+        ctx,
+      ),
+    ).toEqual([]);
+    expect(writes).toHaveLength(0);
+  });
+
   it('reports side channels as effects without touching the message list', () => {
     const state = createStreamState();
     const { ctx, writes } = createContext();

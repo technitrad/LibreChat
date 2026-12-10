@@ -2,6 +2,7 @@ import React from 'react';
 import { RecoilRoot } from 'recoil';
 import { renderHook, act } from '@testing-library/react';
 import { resolveAskUserQuestionPart } from '@librechat/chat';
+import { mcpProgressByToolCallId } from '@librechat/chat/react';
 import { useStepHandler, phaseReceipts } from '@librechat/chat/react';
 import { useStore, useAtomValue, createStore, Provider as JotaiProvider } from 'jotai';
 import {
@@ -2514,6 +2515,74 @@ describe('useStepHandler', () => {
           );
         });
         expect(result.current.starting).toBe(false);
+      },
+    );
+  });
+
+  describe('MCP progress state', () => {
+    const wrapper = ({ children }: React.PropsWithChildren) =>
+      React.createElement(RecoilRoot, null, React.createElement(IsolatedAtomStore, null, children));
+
+    it.each(['completed', 'cleanup'] as const)(
+      'holds the latest MCP progress for the call and clears it on %s',
+      (terminal) => {
+        mockGetMessages.mockReturnValue([createResponseMessage()]);
+        const { result } = renderHook(
+          () => ({
+            ...useStepHandler(createHookParams()),
+            progress: useAtomValue(mcpProgressByToolCallId('tool-call-1')),
+          }),
+          { wrapper },
+        );
+        const submission = createSubmission();
+        expect(result.current.progress).toBeNull();
+        act(() => {
+          result.current.stepHandler(
+            { event: StepEvents.ON_RUN_STEP, data: createToolCallRunStep() },
+            submission,
+          );
+          result.current.stepHandler(
+            {
+              event: StepEvents.ON_MCP_PROGRESS,
+              data: { tool_call_id: 'tool-call-1', progress: 10, total: 100, message: 'Loading' },
+            },
+            submission,
+          );
+          result.current.stepHandler(
+            {
+              event: StepEvents.ON_MCP_PROGRESS,
+              data: { tool_call_id: 'tool-call-1', progress: 60, total: 100, message: 'Checking' },
+            },
+            submission,
+          );
+        });
+        expect(result.current.progress).toEqual({ progress: 60, total: 100, message: 'Checking' });
+        act(() => {
+          if (terminal === 'cleanup') {
+            result.current.clearStepMaps();
+            return;
+          }
+          result.current.stepHandler(
+            {
+              event: StepEvents.ON_RUN_STEP_COMPLETED,
+              data: {
+                result: {
+                  id: 'step-tool-1',
+                  index: 0,
+                  tool_call: {
+                    id: 'tool-call-1',
+                    name: 'test_tool',
+                    args: '{}',
+                    output: 'done',
+                    type: ToolCallTypes.TOOL_CALL,
+                  },
+                } as Agents.ToolEndEvent,
+              },
+            },
+            submission,
+          );
+        });
+        expect(result.current.progress).toBeNull();
       },
     );
   });

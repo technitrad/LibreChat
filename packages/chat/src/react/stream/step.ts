@@ -31,6 +31,7 @@ import {
 import { ptcTraceByToolCallId, EMPTY_PTC_TRACE, PTC_TRACE_MAX_ENTRIES, ptcTraceKey } from './ptc';
 import { phaseReceipts, visitPhaseStamps } from './receipt';
 import { sandboxStartingByToolCallId } from './sandbox';
+import { mcpProgressByToolCallId } from './mcpProgress';
 
 type TUseStepHandler = {
   announcePolite: (options: AnnounceOptions) => void;
@@ -170,6 +171,44 @@ export function useStepHandler({
       sandboxStore.set(sandboxStartingByToolCallId(toolCallId), false);
     }
     knownSandboxAtomKeys.current.clear();
+  }, [sandboxStore]);
+
+  /** Tool-call ids holding live MCP progress, so completion and resets can clear them. */
+  const knownMcpProgressKeys = useRef(new Set<string>());
+
+  const setMcpProgress = useCallback(
+    (
+      toolCallId: string,
+      progress: { progress: number; total?: number; message?: string },
+    ): void => {
+      knownMcpProgressKeys.current.add(toolCallId);
+      sandboxStore.set(mcpProgressByToolCallId(toolCallId), {
+        progress: progress.progress,
+        total: progress.total,
+        message: progress.message,
+      });
+    },
+    [sandboxStore],
+  );
+
+  const clearMcpProgress = useCallback(
+    (toolCallId?: string | null): void => {
+      if (!toolCallId || !knownMcpProgressKeys.current.has(toolCallId)) {
+        return;
+      }
+      knownMcpProgressKeys.current.delete(toolCallId);
+      sandboxStore.set(mcpProgressByToolCallId(toolCallId), null);
+      mcpProgressByToolCallId.remove(toolCallId);
+    },
+    [sandboxStore],
+  );
+
+  const resetMcpProgressAtoms = useCallback((): void => {
+    for (const toolCallId of knownMcpProgressKeys.current) {
+      sandboxStore.set(mcpProgressByToolCallId(toolCallId), null);
+      mcpProgressByToolCallId.remove(toolCallId);
+    }
+    knownMcpProgressKeys.current.clear();
   }, [sandboxStore]);
 
   /** PTC tool call ids with a live trace, so the atoms can be released. */
@@ -319,6 +358,10 @@ export function useStepHandler({
             break;
           case 'sandbox-settled':
             clearSandboxStarting(effect.toolCallId);
+            clearMcpProgress(effect.toolCallId);
+            break;
+          case 'mcp-progress':
+            setMcpProgress(effect.toolCallId, effect.progress);
             break;
           case 'skill-authored':
             onSkillAuthoringComplete?.();
@@ -339,6 +382,8 @@ export function useStepHandler({
       announcePolite,
       setSandboxStarting,
       clearSandboxStarting,
+      setMcpProgress,
+      clearMcpProgress,
       onSkillAuthoringComplete,
       applyPtcToolCall,
       applySubagentProgress,
@@ -422,6 +467,7 @@ export function useStepHandler({
      *  interrupted cold boot can't leak a stale "starting" label onto a
      *  later tool call that reuses the same id (e.g. `call_0`). */
     resetSandboxAtoms();
+    resetMcpProgressAtoms();
     /** Intentionally NOT calling `resetSubagentAtoms()` here: users need
      *  to be able to reopen the SubagentCall dialog after completion to
      *  audit what the child did. `resetSubagentAtoms` is returned below
@@ -430,7 +476,13 @@ export function useStepHandler({
      *  persisted `subagent_content` takes over for historical messages
      *  once the conversation is saved, and we prevent unbounded
      *  atomFamily growth across multi-conversation sessions. */
-  }, [cancelPendingDeltaFlush, clearPhaseReceipts, closeParentSubagentStreams, resetSandboxAtoms]);
+  }, [
+    cancelPendingDeltaFlush,
+    clearPhaseReceipts,
+    closeParentSubagentStreams,
+    resetSandboxAtoms,
+    resetMcpProgressAtoms,
+  ]);
 
   /**
    * Sync a message into the step handler's streaming copy.

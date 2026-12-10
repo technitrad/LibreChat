@@ -51,6 +51,8 @@ export enum StepEvents {
   ON_SUBAGENT_UPDATE = 'on_subagent_update',
   ON_SANDBOX_STARTING = 'on_sandbox_starting',
   ON_PTC_TOOL_CALL = 'on_ptc_tool_call',
+  /** MCP `notifications/progress` relayed live for one running MCP tool call. */
+  ON_MCP_PROGRESS = 'on_mcp_progress',
 }
 
 /** Payload for {@link StepEvents.ON_SANDBOX_STARTING} — the stateful code
@@ -58,6 +60,16 @@ export enum StepEvents {
 export type SandboxStartingEvent = {
   tool_call_id: string;
   runId?: string;
+};
+
+/** Payload for {@link StepEvents.ON_MCP_PROGRESS}: the latest progress an MCP
+ * server reported for the given tool call. Live-only status: the row clears it
+ * when the tool call's run step completes. */
+export type McpProgressEvent = {
+  tool_call_id: string;
+  progress: number;
+  total?: number;
+  message?: string;
 };
 
 /** Lifecycle of one tool call made from inside a programmatic (PTC) program. */

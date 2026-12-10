@@ -14,6 +14,7 @@ import type {
   TSteerUpdatedEvent,
   TActivityLabelEvent,
   TReasoningLabelEvent,
+  McpProgressEvent,
   SandboxStartingEvent,
   TReasoningLabelAttemptEvent,
 } from './runs';
@@ -116,6 +117,7 @@ export type ChatStepFrame =
   | { event: StepEvents.ON_SUMMARIZE_COMPLETE; data: Agents.SummarizeCompleteEvent }
   | { event: StepEvents.ON_SUBAGENT_UPDATE; data: SubagentUpdateEvent }
   | { event: StepEvents.ON_SANDBOX_STARTING; data: SandboxStartingEvent }
+  | { event: StepEvents.ON_MCP_PROGRESS; data: McpProgressEvent }
   | { event: StepEvents.ON_PTC_TOOL_CALL; data: PtcToolCallEvent };
 
 /** Any `{ event, data }` frame: step events plus the named side channels. */

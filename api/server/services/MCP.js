@@ -64,6 +64,7 @@ const {
   Time,
   CacheKeys,
   Constants,
+  StepEvents,
   Permissions,
   PermissionTypes,
   resolveMCPAppsPolicy,
@@ -1241,6 +1242,55 @@ async function createMCPToolImpl({
   });
 }
 
+/** Minimum interval between relayed progress updates for one tool call. */
+const MCP_PROGRESS_THROTTLE_MS = 200;
+
+/**
+ * Builds the MCP SDK `onprogress` callback for one tool call. The SDK sets
+ * `_meta.progressToken` on the `tools/call` request and routes the server's
+ * `notifications/progress` here (and, with `resetTimeoutOnProgress`, each one
+ * also extends the request timeout). Each update is relayed to the client as an
+ * `on_mcp_progress` step event keyed by the tool call id, throttled so a chatty
+ * server cannot flood the stream; a completing update (progress >= total) is
+ * always sent. Relay failures are logged and never affect the tool call.
+ * @param {object} params
+ * @param {import('express').Response} [params.res]
+ * @param {string | null} [params.streamId]
+ * @param {number} [params.jobCreatedAt]
+ * @param {string} [params.toolCallId]
+ * @param {string} params.logPrefix
+ * @returns {((progress: { progress: number; total?: number; message?: string }) => void) | undefined}
+ */
+function createMCPProgressRelay({ res, streamId, jobCreatedAt, toolCallId, logPrefix }) {
+  if (!toolCallId || (!streamId && !res)) {
+    return undefined;
+  }
+  let lastSentAt = 0;
+  return ({ progress, total, message }) => {
+    const now = Date.now();
+    const completing = total != null && progress >= total;
+    if (!completing && now - lastSentAt < MCP_PROGRESS_THROTTLE_MS) {
+      return;
+    }
+    lastSentAt = now;
+    const event = {
+      event: StepEvents.ON_MCP_PROGRESS,
+      data: { tool_call_id: toolCallId, progress, total, message },
+    };
+    try {
+      if (streamId) {
+        GenerationJobManager.emitChunk(streamId, event, {
+          expectedCreatedAt: jobCreatedAt,
+        }).catch((error) => logger.warn(`${logPrefix} Failed to relay MCP progress`, error));
+      } else {
+        sendEvent(res, event);
+      }
+    } catch (error) {
+      logger.warn(`${logPrefix} Failed to relay MCP progress`, error);
+    }
+  };
+}
+
 function createToolInstance({
   invokeTool,
   scheduledBearerInvocation,
@@ -1382,6 +1432,13 @@ function createToolInstance({
           toolArguments,
           options: {
             signal: derivedSignal,
+            onprogress: createMCPProgressRelay({
+              res,
+              streamId,
+              jobCreatedAt,
+              toolCallId: toolCall.id,
+              logPrefix: `[MCP][${serverName}][${toolName}]`,
+            }),
           },
           user: effectiveUser,
           requestBody: config?.configurable?.requestBody ?? capturedRequestBody,
