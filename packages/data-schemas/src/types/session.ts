@@ -4,6 +4,7 @@ export interface ISession extends Document {
   refreshTokenHash: string;
   expiration: Date;
   user: Types.ObjectId;
+  tenantId?: string;
 }
 
 export interface CreateSessionOptions {
@@ -12,9 +13,9 @@ export interface CreateSessionOptions {
   expiresIn?: number;
 }
 
-export interface UpdateExpirationOptions {
-  /** Duration in milliseconds for session expiry. Default: 7 days */
-  expiresIn?: number;
+export interface UpsertSessionOptions {
+  expiration: Date;
+  tenantId?: string;
 }
 
 export interface SessionSearchParams {

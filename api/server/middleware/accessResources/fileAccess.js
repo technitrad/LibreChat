@@ -1,69 +1,19 @@
 const { logger } = require('@librechat/data-schemas');
-const { PermissionBits, hasPermissions, ResourceType } = require('librechat-data-provider');
-const { getEffectivePermissions } = require('~/server/services/PermissionService');
-const { getAgents } = require('~/models/Agent');
-const { getFiles } = require('~/models');
+const { hasAgentBasedFileAccess } = require('@librechat/api');
+const { getResourcePermissionsMap } = require('~/server/services/PermissionService');
+const { getAgents, getFiles } = require('~/models');
 
-/**
- * Checks if user has access to a file through agent permissions
- * Files inherit permissions from agents - if you can view the agent, you can access its files
- */
-const checkAgentBasedFileAccess = async ({ userId, role, fileId }) => {
-  try {
-    /** Agents that have this file in their tool_resources */
-    const agentsWithFile = await getAgents({
-      $or: [
-        { 'tool_resources.execute_code.file_ids': fileId },
-        { 'tool_resources.file_search.file_ids': fileId },
-        { 'tool_resources.context.file_ids': fileId },
-        { 'tool_resources.ocr.file_ids': fileId },
-      ],
-    });
+const getTenantId = (value) => value?.toString?.() ?? null;
 
-    if (!agentsWithFile || agentsWithFile.length === 0) {
-      return false;
-    }
-
-    // Check if user has access to any of these agents
-    for (const agent of agentsWithFile) {
-      // Check if user is the agent author
-      if (agent.author && agent.author.toString() === userId) {
-        logger.debug(`[fileAccess] User is author of agent ${agent.id}`);
-        return true;
-      }
-
-      // Check ACL permissions for VIEW access on the agent
-      try {
-        const permissions = await getEffectivePermissions({
-          userId,
-          role,
-          resourceType: ResourceType.AGENT,
-          resourceId: agent._id || agent.id,
-        });
-
-        if (hasPermissions(permissions, PermissionBits.VIEW)) {
-          logger.debug(`[fileAccess] User ${userId} has VIEW permissions on agent ${agent.id}`);
-          return true;
-        }
-      } catch (permissionError) {
-        logger.warn(
-          `[fileAccess] Permission check failed for agent ${agent.id}:`,
-          permissionError.message,
-        );
-        // Continue checking other agents
-      }
-    }
-
-    return false;
-  } catch (error) {
-    logger.error('[fileAccess] Error checking agent-based access:', error);
-    return false;
-  }
-};
+const denyFileAccess = (res) =>
+  res.status(403).json({
+    error: 'Forbidden',
+    message: 'Insufficient permissions to access this file',
+  });
 
 /**
  * Middleware to check if user can access a file
- * Checks: 1) File ownership, 2) Agent-based access (file inherits agent permissions)
+ * Checks: 1) File ownership, 2) Agent-based access through attached agents
  */
 const fileAccess = async (req, res, next) => {
   try {
@@ -92,23 +42,36 @@ const fileAccess = async (req, res, next) => {
       });
     }
 
+    const fileTenantId = getTenantId(file.tenantId);
+    const userTenantId = getTenantId(req.user?.tenantId);
+    // Tenant-scoped files are restricted to their tenant. Legacy files without
+    // tenantId remain governed by owner/agent ACLs for non-tenant migrations.
+    if (fileTenantId && fileTenantId !== userTenantId) {
+      logger.warn(
+        `[fileAccess] User ${userId} denied cross-tenant access to file ${fileId} (route ${req.originalUrl})`,
+      );
+      return denyFileAccess(res);
+    }
+
     if (file.user && file.user.toString() === userId) {
       req.fileAccess = { file };
       return next();
     }
 
     /** Agent-based access (file inherits agent permissions) */
-    const hasAgentAccess = await checkAgentBasedFileAccess({ userId, role: userRole, fileId });
+    const hasAgentAccess = await hasAgentBasedFileAccess(
+      { userId, role: userRole, fileId, fileOwner: file.user },
+      { getAgents, getResourcePermissionsMap },
+    );
     if (hasAgentAccess) {
       req.fileAccess = { file };
       return next();
     }
 
-    logger.warn(`[fileAccess] User ${userId} denied access to file ${fileId}`);
-    return res.status(403).json({
-      error: 'Forbidden',
-      message: 'Insufficient permissions to access this file',
-    });
+    logger.warn(
+      `[fileAccess] User ${userId} denied access to file ${fileId} (route ${req.originalUrl})`,
+    );
+    return denyFileAccess(res);
   } catch (error) {
     logger.error('[fileAccess] Error checking file access:', error);
     return res.status(500).json({

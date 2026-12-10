@@ -1,84 +1,148 @@
+const mongoose = require('mongoose');
 const { CacheKeys } = require('librechat-data-provider');
-const { logger, AppService } = require('@librechat/data-schemas');
+const { AppService } = require('@librechat/data-schemas');
+const {
+  isEnabled,
+  expandCustomEndpoint,
+  createAppConfigService,
+  applySlackWorkspaceEnvironment,
+  applyLoadedConfig,
+  clearMcpConfigCache,
+  createCodeEnvironmentRegistry,
+  createConfigCacheInvalidation,
+  createRedisConfigInvalidationPubSub,
+  mergeAccessibleCodeEnvironments,
+  ioredisClient,
+  cacheConfig,
+  standardCache,
+} = require('@librechat/api');
+const { setCachedTools } = require('./getCachedTools');
 const { loadAndFormatTools } = require('~/server/services/start/tools');
 const loadCustomConfig = require('./loadCustomConfig');
-const { setCachedTools } = require('./getCachedTools');
 const getLogStores = require('~/cache/getLogStores');
 const paths = require('~/config/paths');
+const db = require('~/models');
 
-const BASE_CONFIG_KEY = '_BASE_';
+let codeEnvironmentRegistry;
 
-const loadBaseConfig = async () => {
+function getCodeEnvironmentRegistry() {
+  if (codeEnvironmentRegistry == null) {
+    codeEnvironmentRegistry = createCodeEnvironmentRegistry(mongoose, {
+      configurationCache: cacheConfig.USE_REDIS
+        ? standardCache('CODE_ENVIRONMENT_CONFIG')
+        : undefined,
+    });
+  }
+  return codeEnvironmentRegistry;
+}
+
+async function invalidateCodeEnvironmentConfigCache(tenantId) {
+  await getCodeEnvironmentRegistry().invalidateAccessibleConfigurations(tenantId);
+}
+
+const loadBaseConfig = async (mode) => {
   /** @type {TCustomConfig} */
-  const config = (await loadCustomConfig()) ?? {};
+  const config = (await loadCustomConfig(true, { mode })) ?? {};
   /** @type {Record<string, FunctionTool>} */
   const systemTools = loadAndFormatTools({
     adminFilter: config.filteredTools,
     adminIncluded: config.includedTools,
     directory: paths.structuredTools,
   });
-  return AppService({ config, paths, systemTools });
+  return AppService({
+    config: applySlackWorkspaceEnvironment(config, process.env),
+    paths,
+    systemTools,
+    expandCustomEndpoint,
+  });
 };
 
+const appConfigService = createAppConfigService({
+  loadBaseConfig,
+  onBaseConfigPublished: applyLoadedConfig,
+  setCachedTools,
+  getCache: getLogStores,
+  cacheKeys: CacheKeys,
+  getApplicableConfigs: db.getApplicableConfigs,
+  getUserPrincipals: db.getUserPrincipals,
+  overrideEnvAllowlist: process.env.CONFIG_OVERRIDE_ENV_ALLOWLIST,
+  rederiveEndpoints: isEnabled(process.env.CONFIG_REDERIVE_ENDPOINTS),
+  augmentConfig: ({ appConfig, baseConfig, principals, options }) => {
+    if (!options.userId) return appConfig;
+    return mergeAccessibleCodeEnvironments({
+      appConfig,
+      deploymentConfig: baseConfig,
+      actor: {
+        userId: options.userId,
+        role: options.role ?? null,
+        idOnTheSource: options.idOnTheSource ?? null,
+        principals,
+      },
+      registry: getCodeEnvironmentRegistry(),
+    });
+  },
+});
+const {
+  getAppConfig,
+  resolveConfigLayers,
+  clearAppConfigCache,
+  clearOverrideCache,
+  reloadBaseConfig,
+  overrideCacheTtl,
+  rederiveEndpoints,
+} = appConfigService;
+
+// Config owns the reader; models never import this module to obtain it.
+db.initializeMessageBudget(getAppConfig);
+db.initializeChannelStorageConfig(getAppConfig);
+
 /**
- * Get the app configuration based on user context
- * @param {Object} [options]
- * @param {string} [options.role] - User role for role-based config
- * @param {boolean} [options.refresh] - Force refresh the cache
- * @returns {Promise<AppConfig>}
+ * Admin config writes clear the per-principal override caches, the MCP config-source servers
+ * and the YAML base config. Base-only sections such as `filters` and `messageFilter` exist only
+ * in librechat.yaml, and an admin write is how a running server picks up an edit to them: the
+ * next read reloads the YAML (keeping the last good config if it fails) and republishes the
+ * tools derived from it. With Redis, the clear is broadcast so every instance reloads its YAML
+ * and drops its in-process merged config.
  */
-async function getAppConfig(options = {}) {
-  const { role, refresh } = options;
+const configCacheInvalidation = createConfigCacheInvalidation({
+  clears: [
+    { label: 'clearAppConfigCache', clear: () => clearAppConfigCache() },
+    { label: 'clearOverrideCache', clear: clearOverrideCache },
+    { label: 'clearMcpConfigCache', clear: () => clearMcpConfigCache() },
+  ],
+  load: reloadBaseConfig,
+  pubsub: createRedisConfigInvalidationPubSub({
+    useRedis: cacheConfig.USE_REDIS,
+    client: ioredisClient,
+    namespace: cacheConfig.REDIS_KEY_PREFIX,
+  }),
+});
 
-  const cache = getLogStores(CacheKeys.APP_CONFIG);
-  const cacheKey = role ? role : BASE_CONFIG_KEY;
-
-  if (!refresh) {
-    const cached = await cache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-  }
-
-  let baseConfig = await cache.get(BASE_CONFIG_KEY);
-  if (!baseConfig) {
-    logger.info('[getAppConfig] App configuration not initialized. Initializing AppService...');
-    baseConfig = await loadBaseConfig();
-
-    if (!baseConfig) {
-      throw new Error('Failed to initialize app configuration through AppService.');
-    }
-
-    if (baseConfig.availableTools) {
-      await setCachedTools(baseConfig.availableTools);
-    }
-
-    await cache.set(BASE_CONFIG_KEY, baseConfig);
-  }
-
-  // For now, return the base config
-  // In the future, this is where we'll apply role-based modifications
-  if (role) {
-    // TODO: Apply role-based config modifications
-    // const roleConfig = await applyRoleBasedConfig(baseConfig, role);
-    // await cache.set(cacheKey, roleConfig);
-    // return roleConfig;
-  }
-
-  return baseConfig;
+/**
+ * Invalidate the config caches an admin config mutation affects, on every instance.
+ * @param {string} [tenantId] - Optional tenant ID to scope override cache clearing.
+ */
+function invalidateConfigCaches(tenantId) {
+  return configCacheInvalidation.invalidate(tenantId);
 }
 
 /**
- * Clear the app configuration cache
- * @returns {Promise<boolean>}
+ * The same clear for the admin reload route, then librechat.yaml loaded again here and, when it
+ * loaded, the broadcast; resolves with what each step reached.
+ * @param {string} [tenantId] - Optional tenant ID to scope override cache clearing.
+ * @returns {Promise<import('@librechat/api').ConfigReloadReport>}
  */
-async function clearAppConfigCache() {
-  const cache = getLogStores(CacheKeys.CONFIG_STORE);
-  const cacheKey = CacheKeys.APP_CONFIG;
-  return await cache.delete(cacheKey);
+function reloadConfigCaches(tenantId) {
+  return configCacheInvalidation.reload(tenantId);
 }
 
 module.exports = {
   getAppConfig,
-  clearAppConfigCache,
+  resolveConfigLayers,
+  overrideCacheTtl,
+  rederiveEndpoints,
+  invalidateConfigCaches,
+  reloadConfigCaches,
+  getCodeEnvironmentRegistry,
+  invalidateCodeEnvironmentConfigCache,
 };

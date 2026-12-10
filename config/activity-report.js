@@ -104,7 +104,7 @@ let data;
 try {
   const jsonStr = Buffer.from(rawOutput.trim(), 'base64').toString('utf-8');
   data = JSON.parse(jsonStr);
-} catch (err) {
+} catch {
   console.red('Failed to parse response from Railway.');
   console.red('Raw output (first 500 chars): ' + (rawOutput || '').substring(0, 500));
   process.exit(1);
@@ -123,7 +123,9 @@ for (const m of data.messages) {
   msgsByConv[m.conversationId].push(m);
 }
 
-console.green(`Found ${data.conversations.length} conversations and ${data.messages.length} messages.`);
+console.green(
+  `Found ${data.conversations.length} conversations and ${data.messages.length} messages.`,
+);
 
 // Output: Console
 if (format === 'console') {
@@ -134,7 +136,11 @@ if (format === 'console') {
     Model: c.model || 'N/A',
     Endpoint: c.endpoint || 'N/A',
     Messages: (msgsByConv[c.conversationId] || []).length,
-    Updated: new Date(c.updatedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }),
+    Updated: new Date(c.updatedAt).toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'UTC',
+    }),
   }));
   console.log('');
   console.purple('=== Conversations ===');
@@ -153,7 +159,8 @@ if (format === 'console') {
     const isUser = msg.sender === 'User';
     const color = isUser ? 'blue' : 'green';
     const senderName = isUser
-      ? userMap[data.conversations.find((c) => c.conversationId === msg.conversationId)?.user] || 'User'
+      ? userMap[data.conversations.find((c) => c.conversationId === msg.conversationId)?.user] ||
+        'User'
       : msg.sender || 'AI';
     console[color](`[${time}] ${senderName}: ${preview}`);
   }
@@ -310,17 +317,17 @@ if (format === 'docx') {
 
     const firstTime = msgs[0]
       ? new Date(msgs[0].createdAt).toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: 'UTC',
-      })
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'UTC',
+        })
       : 'N/A';
     const lastTime = msgs[msgs.length - 1]
       ? new Date(msgs[msgs.length - 1].createdAt).toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: 'UTC',
-      })
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'UTC',
+        })
       : 'N/A';
 
     const metaLines = [

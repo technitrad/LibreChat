@@ -1,30 +1,48 @@
 import React from 'react';
+import { Pin, PinOff } from 'lucide';
 import { CheckCircle2 } from 'lucide-react';
+import { MorphIcon } from '@librechat/client';
 import { VisuallyHidden } from '@ariakit/react';
 import type { TModelSpec } from 'librechat-data-provider';
-import { CustomMenuItem as MenuItem } from '../CustomMenu';
+import { useFavorites, useLocalize, useIsActiveItem } from '~/hooks';
 import { useModelSelectorContext } from '../ModelSelectorContext';
-import { useLocalize } from '~/hooks';
+import { CustomMenuItem as MenuItem } from '../CustomMenu';
+import { cn, getSpecAgentAvatarURL } from '~/utils';
+import SpecDescription from './SpecDescription';
 import SpecIcon from './SpecIcon';
-import { cn } from '~/utils';
 
 interface ModelSpecItemProps {
   spec: TModelSpec;
   isSelected: boolean;
+  /** Set when the sibling model list is virtualized; see `VirtualizedModelList`. */
+  posInSet?: number;
+  setSize?: number;
 }
 
-export function ModelSpecItem({ spec, isSelected }: ModelSpecItemProps) {
+export function ModelSpecItem({ spec, isSelected, posInSet, setSize }: ModelSpecItemProps) {
   const localize = useLocalize();
-  const { handleSelectSpec, endpointsConfig } = useModelSelectorContext();
+  const { handleSelectSpec, endpointsConfig, agentsMap } = useModelSelectorContext();
+  const { isFavoriteSpec, toggleFavoriteSpec } = useFavorites();
   const { showIconInMenu = true } = spec;
+  const agentAvatarURL = getSpecAgentAvatarURL(spec, agentsMap);
+
+  const { ref: itemRef, isActive } = useIsActiveItem<HTMLDivElement>();
+
+  const isFavorite = isFavoriteSpec(spec.name);
+
+  const handleFavoriteClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    toggleFavoriteSpec(spec.name);
+  };
+
   return (
     <MenuItem
-      key={spec.name}
+      ref={itemRef}
       onClick={() => handleSelectSpec(spec)}
       aria-selected={isSelected || undefined}
-      className={cn(
-        'flex w-full cursor-pointer items-center justify-between rounded-lg px-2 text-sm',
-      )}
+      aria-posinset={posInSet}
+      aria-setsize={setSize}
+      className="group flex w-full cursor-pointer items-center justify-between rounded-lg px-2 text-sm"
     >
       <div
         className={cn(
@@ -33,21 +51,43 @@ export function ModelSpecItem({ spec, isSelected }: ModelSpecItemProps) {
         )}
       >
         {showIconInMenu && (
-          <div className="flex-shrink-0">
-            <SpecIcon currentSpec={spec} endpointsConfig={endpointsConfig} />
+          <div className="shrink-0">
+            <SpecIcon
+              currentSpec={spec}
+              endpointsConfig={endpointsConfig}
+              agentAvatarURL={agentAvatarURL}
+            />
           </div>
         )}
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="truncate text-left">{spec.label}</span>
-          {spec.description && (
-            <span className="break-words text-xs font-normal">{spec.description}</span>
-          )}
+          <span className="truncate text-start">{spec.label}</span>
+          <SpecDescription description={spec.description} />
         </div>
       </div>
+      <button
+        type="button"
+        tabIndex={isActive ? 0 : -1}
+        onClick={handleFavoriteClick}
+        aria-label={isFavorite ? localize('com_ui_unpin') : localize('com_ui_pin')}
+        className={cn(
+          'hover:bg-surface-hover focus-visible:ring-ring-primary text-text-secondary rounded-md p-1 focus-visible:ring-2 focus-visible:outline-hidden focus-visible:ring-inset',
+          isFavorite
+            ? 'visible'
+            : // Visible by default so it's tappable on touch (no hover to
+              // reveal it); only hidden-until-hover where no pointer is coarse,
+              // so a 2-in-1's touchscreen keeps it beside its hovering trackpad.
+              // A hover-gated child would otherwise make the whole item
+              // hover-dependent, so the first tap only reveals it and a second
+              // tap is needed to select (the iOS double-tap).
+              'no-touch:invisible group-focus-within:visible group-hover:visible group-data-[active-item]:visible',
+        )}
+      >
+        <MorphIcon icon={isFavorite ? PinOff : Pin} className="h-4 w-4" />
+      </button>
       {isSelected && (
         <>
           <CheckCircle2
-            className="size-4 shrink-0 self-center text-text-primary"
+            className="text-text-primary size-4 shrink-0 self-center"
             aria-hidden="true"
           />
           <VisuallyHidden>{localize('com_a11y_selected')}</VisuallyHidden>

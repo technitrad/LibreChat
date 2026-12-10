@@ -1,30 +1,29 @@
-import { useRef, useEffect, memo } from 'react';
+import { useEffect, memo } from 'react';
+import { usePanelRef } from 'react-resizable-panels';
 import { ResizableHandleAlt, ResizablePanel } from '@librechat/client';
-import type { ImperativePanelHandle } from 'react-resizable-panels';
+import useDirection from '~/hooks/Nav/useDirection';
 
 interface ArtifactsPanelProps {
-  artifacts: React.ReactNode | null;
-  currentLayout: number[];
-  minSizeMain: number;
+  panel: React.ReactNode | null;
+  minSizeMain: string;
   shouldRender: boolean;
   onRenderChange: (shouldRender: boolean) => void;
+  /** Rendered before the messages panel (RTL), so the handle follows the panel. */
+  reversed?: boolean;
 }
 
-/**
- * ArtifactsPanel component - memoized to prevent unnecessary re-renders
- * Only re-renders when artifacts visibility or layout changes
- */
 const ArtifactsPanel = memo(function ArtifactsPanel({
-  artifacts,
-  currentLayout,
+  panel,
   minSizeMain,
   shouldRender,
   onRenderChange,
+  reversed = false,
 }: ArtifactsPanelProps) {
-  const artifactsPanelRef = useRef<ImperativePanelHandle>(null);
+  const artifactsPanelRef = usePanelRef();
+  const direction = useDirection();
 
   useEffect(() => {
-    if (artifacts != null) {
+    if (panel != null) {
       onRenderChange(true);
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
@@ -34,29 +33,30 @@ const ArtifactsPanel = memo(function ArtifactsPanel({
     } else if (shouldRender) {
       onRenderChange(false);
     }
-  }, [artifacts, shouldRender, onRenderChange]);
+  }, [panel, shouldRender, onRenderChange, artifactsPanelRef]);
 
   if (!shouldRender) {
     return null;
   }
 
+  const handle = panel != null && <ResizableHandleAlt withHandle className="text-text-primary" />;
+
   return (
     <>
-      {artifacts != null && (
-        <ResizableHandleAlt withHandle className="bg-border-medium text-text-primary" />
-      )}
+      {!reversed && handle}
       <ResizablePanel
-        ref={artifactsPanelRef}
-        defaultSize={artifacts != null ? currentLayout[1] : 0}
-        minSize={minSizeMain}
-        maxSize={70}
+        defaultSize="50"
+        maxSize="70"
+        collapsedSize="0"
         collapsible={true}
-        collapsedSize={0}
-        order={2}
+        minSize={minSizeMain}
+        panelRef={artifactsPanelRef}
         id="artifacts-panel"
+        dir={direction}
       >
-        <div className="h-full min-w-[400px] overflow-hidden">{artifacts}</div>
+        <div className="h-full min-w-[min(25rem,100%)] overflow-hidden">{panel}</div>
       </ResizablePanel>
+      {reversed && handle}
     </>
   );
 });

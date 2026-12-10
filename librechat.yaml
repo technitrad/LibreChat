@@ -1,7 +1,7 @@
 # LibreChat Configuration
 # https://www.librechat.ai/docs/configuration/librechat_yaml
 
-version: 1.2.1
+version: 1.3.19
 cache: true
 
 # =============================================================================
@@ -72,7 +72,7 @@ endpoints:
     maxRecursionLimit: 400    # Hard ceiling for per-agent overrides
 
 # =============================================================================
-# Model Specs — context-cost guardrail (2026-06-05, revised 2026-06-08)
+# Model Specs: context-cost guardrail (2026-06-05, revised 2026-06-08)
 # =============================================================================
 # Background: chat users on the raw anthropic endpoint accumulated 339k+ tokens
 # of context per turn (history re-sent every turn → O(n^2)) + the ~38k MCP tool
@@ -111,17 +111,16 @@ modelSpecs:
         agent_id: "agent_FLiwwIMe7Y1zXVmce9Ruu6"
 
 # modelSelect:false hides the raw endpoint groups (OpenAI/Google/Anthropic/
-# My Agents) from the picker — `filteredEndpoints` returns [] when modelSelect
+# My Agents) from the picker: `filteredEndpoints` returns [] when modelSelect
 # is off (useEndpoints.ts). The 3 modelSpecs STILL render and stay selectable,
 # because ModelSelector shows the spec list whenever modelSpecs.list is present
-# regardless of modelSelect (ModelSelector.tsx:128). Net: the picker shows ONLY
+# regardless of modelSelect (ModelSelector.tsx:118). Net: the picker shows ONLY
 # the 3 capped specs (NEOLO Assistant / ChatGPT / Gemini), no raw endpoints.
 # parameters/presets stay OFF: those are the real cap-override bypass vectors.
 interface:
   modelSelect: false
   parameters: false
   presets: false
-  sidePanel: true
 
 # =============================================================================
 # Per-user spend cap (cost backstop)
@@ -137,3 +136,14 @@ balance:
   refillAmount: 30000000      # +$30 ...
   refillIntervalValue: 1
   refillIntervalUnit: days    # ... once per day, only when balance hits 0
+
+# =============================================================================
+# Rollback safety for the v0.8.9 upgrade (2026-12)
+# =============================================================================
+# v0.8.9 writes stored user credentials (tool keys, MCP custom user vars) in a
+# new `v3` format that the pre-upgrade build cannot read. `legacy` keeps every
+# write readable by the old build, so a rollback to the previous deployment
+# stays lossless. Both formats are always readable by v0.8.9. Switch to `v3`
+# (or delete this block) once the upgrade has soaked and rollback is off the table.
+credentials:
+  writeFormat: legacy

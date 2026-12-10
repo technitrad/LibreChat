@@ -1,6 +1,13 @@
 import { Document, Types } from 'mongoose';
 
+/** Server-only integration grant; a bound key is never an unrestricted personal key. */
+export interface AgentApiKeyBinding {
+  kind: string;
+  id: string;
+}
+
 export interface IAgentApiKey extends Document {
+  binding?: AgentApiKeyBinding;
   userId: Types.ObjectId;
   name: string;
   keyHash: string;
@@ -9,9 +16,11 @@ export interface IAgentApiKey extends Document {
   expiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+  tenantId?: string;
 }
 
 export interface AgentApiKeyCreateData {
+  binding?: AgentApiKeyBinding;
   userId: Types.ObjectId | string;
   name: string;
   expiresAt?: Date | null;
@@ -27,20 +36,11 @@ export interface AgentApiKeyCreateResult {
 }
 
 export interface AgentApiKeyListItem {
+  binding?: AgentApiKeyBinding;
   id: string;
   name: string;
   keyPrefix: string;
   lastUsedAt?: Date;
   expiresAt?: Date;
   createdAt: Date;
-}
-
-export interface AgentApiKeyQuery {
-  userId?: Types.ObjectId | string;
-  keyPrefix?: string;
-  id?: string;
-}
-
-export interface AgentApiKeyDeleteResult {
-  deletedCount?: number;
 }

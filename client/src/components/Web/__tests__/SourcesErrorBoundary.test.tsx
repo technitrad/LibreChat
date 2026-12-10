@@ -1,7 +1,22 @@
+/**
+ * @jest-environment @happy-dom/jest-environment
+ */
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import SourcesErrorBoundary from '../SourcesErrorBoundary';
+
+jest.mock('~/hooks', () => ({
+  useLocalize: () => (key: string) => {
+    if (key === 'com_sources_temporarily_unavailable') {
+      return 'Sources temporairement indisponibles';
+    }
+    if (key === 'com_ui_reload_page') {
+      return 'Reload the page';
+    }
+    return key;
+  },
+}));
 
 // Component that throws an error for testing
 const ThrowError = ({ shouldThrow }: { shouldThrow: boolean }) => {
@@ -10,15 +25,6 @@ const ThrowError = ({ shouldThrow }: { shouldThrow: boolean }) => {
   }
   return <div data-testid="normal-component">{'Normal component'}</div>;
 };
-
-// Mock window.location.reload
-const mockReload = jest.fn();
-Object.defineProperty(window, 'location', {
-  value: {
-    reload: mockReload,
-  },
-  writable: true,
-});
 
 describe('SourcesErrorBoundary - NEW COMPONENT test', () => {
   beforeEach(() => {
@@ -48,11 +54,13 @@ describe('SourcesErrorBoundary - NEW COMPONENT test', () => {
       </SourcesErrorBoundary>,
     );
 
-    expect(screen.getByText('Sources temporarily unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Sources temporairement indisponibles')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reload the page' })).toBeInTheDocument();
   });
 
   it('should reload page when refresh button is clicked', () => {
+    const reloadSpy = jest.spyOn(window.location, 'reload').mockImplementation(() => {});
+
     render(
       <SourcesErrorBoundary>
         <ThrowError shouldThrow={true} />
@@ -62,6 +70,6 @@ describe('SourcesErrorBoundary - NEW COMPONENT test', () => {
     const refreshButton = screen.getByRole('button', { name: 'Reload the page' });
     fireEvent.click(refreshButton);
 
-    expect(mockReload).toHaveBeenCalled();
+    expect(reloadSpy).toHaveBeenCalled();
   });
 });

@@ -1,4 +1,7 @@
-import { OAuthReconnectionTracker } from './OAuthReconnectionTracker';
+import {
+  OAuthReconnectionTracker,
+  createOAuthReconnectionTracker,
+} from './OAuthReconnectionTracker';
 
 describe('OAuthReconnectTracker', () => {
   let tracker: OAuthReconnectionTracker;
@@ -397,6 +400,101 @@ describe('OAuthReconnectTracker', () => {
     });
   });
 
+  describe('cooldown-based retry', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('should return true from isFailed within first cooldown period (5 min)', () => {
+      const now = Date.now();
+      jest.setSystemTime(now);
+
+      tracker.setFailed(userId, serverName);
+      expect(tracker.isFailed(userId, serverName)).toBe(true);
+
+      jest.advanceTimersByTime(4 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(true);
+    });
+
+    it('should return false from isFailed after first cooldown elapses (5 min)', () => {
+      const now = Date.now();
+      jest.setSystemTime(now);
+
+      tracker.setFailed(userId, serverName);
+      expect(tracker.isFailed(userId, serverName)).toBe(true);
+
+      jest.advanceTimersByTime(5 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+    });
+
+    it('should use progressive cooldown schedule (5m, 10m, 20m, 30m)', () => {
+      const now = Date.now();
+      jest.setSystemTime(now);
+
+      // First failure: 5 min cooldown
+      tracker.setFailed(userId, serverName);
+      jest.advanceTimersByTime(5 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+
+      // Second failure: 10 min cooldown
+      tracker.setFailed(userId, serverName);
+      jest.advanceTimersByTime(9 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(true);
+      jest.advanceTimersByTime(1 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+
+      // Third failure: 20 min cooldown
+      tracker.setFailed(userId, serverName);
+      jest.advanceTimersByTime(19 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(true);
+      jest.advanceTimersByTime(1 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+
+      // Fourth failure: 30 min cooldown
+      tracker.setFailed(userId, serverName);
+      jest.advanceTimersByTime(29 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(true);
+      jest.advanceTimersByTime(1 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+    });
+
+    it('should cap cooldown at 30 min for attempts beyond 4', () => {
+      const now = Date.now();
+      jest.setSystemTime(now);
+
+      for (let i = 0; i < 5; i++) {
+        tracker.setFailed(userId, serverName);
+        jest.advanceTimersByTime(30 * 60 * 1000);
+      }
+
+      tracker.setFailed(userId, serverName);
+      jest.advanceTimersByTime(29 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(true);
+      jest.advanceTimersByTime(1 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+    });
+
+    it('should fully reset metadata on removeFailed', () => {
+      const now = Date.now();
+      jest.setSystemTime(now);
+
+      tracker.setFailed(userId, serverName);
+      tracker.setFailed(userId, serverName);
+      tracker.setFailed(userId, serverName);
+
+      tracker.removeFailed(userId, serverName);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+
+      tracker.setFailed(userId, serverName);
+      jest.advanceTimersByTime(5 * 60 * 1000);
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+    });
+  });
+
   describe('timestamp tracking edge cases', () => {
     beforeEach(() => {
       jest.useFakeTimers();
@@ -450,6 +548,51 @@ describe('OAuthReconnectTracker', () => {
       expect(tracker.isStillReconnecting(userId, serverName)).toBe(false);
       // Second user's connection should still be reconnecting
       expect(tracker.isStillReconnecting(anotherUserId, serverName)).toBe(true);
+    });
+  });
+
+  describe('failed entry retention', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('drops failed entries that were never retried once retention passes', () => {
+      jest.useFakeTimers();
+      tracker.setFailed(userId, serverName);
+      expect(tracker.getStats().usersWithFailedServers).toBe(1);
+
+      jest.advanceTimersByTime(25 * 60 * 60 * 1000);
+      tracker.setFailed('other-user', serverName);
+
+      expect(tracker.isFailed(userId, serverName)).toBe(false);
+      expect(tracker.getStats().usersWithFailedServers).toBe(1);
+    });
+
+    it('honors mcpSettings.oauthFailureRetentionMs', () => {
+      jest.useFakeTimers();
+      const short = createOAuthReconnectionTracker({
+        mcpSettings: { oauthFailureRetentionMs: 60_000 },
+      });
+      short.setFailed(userId, serverName);
+      jest.advanceTimersByTime(2 * 60_000);
+      short.setFailed('other-user', serverName);
+      expect(short.getStats().usersWithFailedServers).toBe(1);
+
+      const dflt = createOAuthReconnectionTracker(undefined);
+      dflt.setFailed(userId, serverName);
+      jest.advanceTimersByTime(2 * 60_000);
+      dflt.setFailed('other-user', serverName);
+      expect(dflt.getStats().usersWithFailedServers).toBe(2);
+    });
+
+    it('prunes promptly when retention is shorter than the prune interval', () => {
+      jest.useFakeTimers();
+      const tiny = new OAuthReconnectionTracker(1_000);
+      tiny.setFailed(userId, serverName);
+      tiny.setFailed('warm', serverName);
+      jest.advanceTimersByTime(2_000);
+      tiny.setFailed('other-user', serverName);
+      expect(tiny.getStats().usersWithFailedServers).toBe(1);
     });
   });
 });
